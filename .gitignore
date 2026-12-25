@@ -1,0 +1,24 @@
+# Personal data: faces, visitor photos and logs
+family/
+visitors/
+snapshot_*.jpg
+arrivals.csv
+visitors.csv
+
+# Downloaded models
+*.onnx
+*.pt
+*.part
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Secrets (for the cloud database later)
+.env
+
+# Editor and OS files
+.vscode/
+Thumbs.db
+.DS_Store
