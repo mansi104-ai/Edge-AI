@@ -7,8 +7,10 @@ Keys:     q = quit
 """
 import csv
 import os
+import queue
 import subprocess
 import sys
+import threading
 import time
 
 import cv2
@@ -17,17 +19,25 @@ from ultralytics import YOLO
 from family import Family, open_camera
 
 CONFIDENCE = 0.6       # ignore weaker detections
-CONFIRM_SECONDS = 2.0  # time allowed to recognise a face before "someone"
-WELCOME_DELAY = 2      # seconds before greeting a family member
+CONFIRM_SECONDS = 1.0  # must be visible this long before we announce
+IDENTIFY_SECONDS = 5   # time allowed to recognise a face
 ATTEND_SECONDS = 20    # remind if the person is still there
 GONE_SECONDS = 5       # absent this long = the visit is over
 
 
+messages = queue.Queue()
+
+
+def speaker():
+    # Speaks one message at a time, in separate processes, so video keeps running
+    code = "import sys, pyttsx3; e = pyttsx3.init(); e.say(sys.argv[1]); e.runAndWait()"
+    while True:
+        subprocess.run([sys.executable, "-c", code, messages.get()])
+
+
 def speak(text):
     print(text)
-    # Speak in a separate process so the video does not freeze
-    code = "import sys, pyttsx3; e = pyttsx3.init(); e.say(sys.argv[1]); e.runAndWait()"
-    subprocess.Popen([sys.executable, "-c", code, text])
+    messages.put(text)
 
 
 def record(frame, who):
@@ -43,12 +53,14 @@ def main():
     camera = int(sys.argv[1]) if len(sys.argv) > 1 else 0
     cap = open_camera(camera)
 
+    threading.Thread(target=speaker, daemon=True).start()
     model = YOLO("yolo11n.pt")  # downloads once, on the first run
     family = Family()
     print(f"Loaded {len(family.known)} family photos")
-    first_seen = last_seen = welcome_at = None
-    announced = reminded = False
+    first_seen = last_seen = None
+    announced = decided = reminded = False
     names = set()
+    score = 0
 
     while True:
         ok, frame = cap.read()
@@ -62,27 +74,36 @@ def main():
         if len(result.boxes) > 0:
             first_seen = first_seen or now
             last_seen = now
-            if not announced:
-                names |= family.recognise(frame)
-                if names or now - first_seen >= CONFIRM_SECONDS:
-                    record(frame, ", ".join(sorted(names)) or "visitor")
-                    announced = True
-                    if names:
-                        welcome_at = first_seen + WELCOME_DELAY
-                    else:
-                        speak("Hi, someone is at the door.")
-            elif not names and not reminded and now - first_seen >= ATTEND_SECONDS:
-                speak("Hi, please attend the person standing at the door.")
-                reminded = True
-        elif last_seen and now - last_seen >= GONE_SECONDS and not welcome_at:
-            first_seen = last_seen = None
-            announced = reminded = False
-            names = set()
+            waited = now - first_seen
 
-        # greet even if they have already walked inside
-        if welcome_at and now >= welcome_at:
-            speak(f"Hi {' and '.join(sorted(names))}, welcome home.")
-            welcome_at = None
+            # keep checking the face until we have decided who it is
+            if not decided:
+                names = family.recognise(frame)
+                score = max(score, family.best_score)
+
+            if not announced and waited >= CONFIRM_SECONDS:
+                speak("A person is standing at the door.")
+                announced = True
+
+            if announced and not decided:
+                if names:
+                    who = " and ".join(sorted(names))
+                    speak(f"Hi {who}, welcome home.")
+                elif waited >= IDENTIFY_SECONDS:
+                    who = "unknown"
+                    speak("The person is unknown.")
+                if names or waited >= IDENTIFY_SECONDS:
+                    print(f"Best face match: {score:.2f}")
+                    record(frame, who)
+                    decided = True
+            elif decided and not names and not reminded and waited >= ATTEND_SECONDS:
+                speak("Please attend the person standing at the door.")
+                reminded = True
+        elif last_seen and now - last_seen >= GONE_SECONDS:
+            first_seen = last_seen = None
+            announced = decided = reminded = False
+            names = set()
+            score = 0
 
         cv2.imshow("Entry camera (q = quit)", result.plot())
         if cv2.waitKey(1) & 0xFF == ord("q"):
