@@ -43,6 +43,7 @@ class Family:
         self.recognizer = cv2.FaceRecognizerSF.create(RECOGNIZER, "")
         self.folder = folder
         self.known = []  # (name, face feature)
+        self.best_score = 0  # highest match score in the last image
         self._load()
 
     def faces(self, image):
@@ -72,6 +73,7 @@ class Family:
     def recognise(self, image):
         """Return the names of family members seen in the image."""
         names = set()
+        self.best_score = 0
         for face in self.faces(image):
             feature = self.feature(image, face)
             best_score, best_name = 0, None
@@ -80,6 +82,7 @@ class Family:
                     feature, known, cv2.FaceRecognizerSF_FR_COSINE)
                 if score > best_score:
                     best_score, best_name = score, name
+            self.best_score = max(self.best_score, best_score)
             if best_score >= MATCH:
                 names.add(best_name)
         return names
@@ -114,7 +117,7 @@ def enroll(name, camera):
             print("Saved photo", saved)
 
     cap.release()
-    cv2.destroyAllWindows()
+    cv2.destroyAllWindows(50)
 
 
 if __name__ == "__main__":
