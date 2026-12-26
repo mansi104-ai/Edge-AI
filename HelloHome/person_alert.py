@@ -16,6 +16,7 @@ import time
 import cv2
 from ultralytics import YOLO
 
+from conversation import busy, take_message
 from family import Family, open_camera
 
 CONFIDENCE = 0.6       # ignore weaker detections
@@ -23,8 +24,7 @@ CONFIRM_SECONDS = 1.0  # must be visible this long before we announce
 IDENTIFY_SECONDS = 5   # time allowed to recognise a face
 ATTEND_SECONDS = 20    # remind if the person is still there
 VOICE = "Zira"         # part of the voice name; Zira is a female Windows voice
-SPEECH_RATE = 130      # words per minute; the default is about 200
-RUN_SECONDS = 20       # close the window after this long
+SPEECH_RATE = 145      # words per minute; the default is about 200
 GONE_SECONDS = 5       # absent this long = the visit is over
 
 
@@ -78,7 +78,6 @@ def main():
     announced = decided = reminded = False
     names = set()
     score = 0
-    started = None
 
     while True:
         ok, frame = cap.read()
@@ -88,9 +87,6 @@ def main():
         # class 0 is "person"
         result = model(frame, classes=[0], conf=CONFIDENCE, imgsz=416, verbose=False)[0]
         now = time.time()
-        started = started or now  # model loading is not counted
-        if now - started >= RUN_SECONDS:
-            break
 
         if len(result.boxes) > 0:
             first_seen = first_seen or now
@@ -109,7 +105,7 @@ def main():
             if announced and not decided:
                 if names:
                     who = " and ".join(sorted(names))
-                    speak(f"Hi {who}, welcome home.")
+                    speak(f"Hi {who}! Welcome to the room.")
                 elif waited >= IDENTIFY_SECONDS:
                     who = "unknown"
                     speak("The person is unknown.")
@@ -117,7 +113,10 @@ def main():
                     print(f"Best face match: {score:.2f}")
                     record(frame, who)
                     decided = True
-            elif decided and not names and not reminded and waited >= ATTEND_SECONDS:
+                    if not busy.locked():
+                        threading.Thread(target=take_message, daemon=True,
+                                         args=(who, speak, messages.join)).start()
+            elif decided and not names and not reminded and not busy.locked() and waited >= ATTEND_SECONDS:
                 speak("Please attend the person standing at the door.")
                 reminded = True
         elif last_seen and now - last_seen >= GONE_SECONDS:
