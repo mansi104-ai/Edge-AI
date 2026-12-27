@@ -16,7 +16,7 @@ import time
 import cv2
 from ultralytics import YOLO
 
-from conversation import busy, take_message
+from conversation import busy, speak_replies, take_message
 from family import Family, open_camera
 
 CONFIDENCE = 0.6       # ignore weaker detections
@@ -64,6 +64,7 @@ def record(frame, who):
     cv2.imwrite(photo, frame)
     with open("arrivals.csv", "a", newline="") as log:
         csv.writer(log).writerow([stamp, who, photo])
+    return photo
 
 
 def main():
@@ -71,6 +72,7 @@ def main():
     cap = open_camera(camera)
 
     threading.Thread(target=speaker, daemon=True).start()
+    threading.Thread(target=speak_replies, args=(speak,), daemon=True).start()
     model = YOLO("yolo11n.pt")  # downloads once, on the first run
     family = Family()
     print(f"Loaded {len(family.known)} family photos")
@@ -111,11 +113,12 @@ def main():
                     speak("The person is unknown.")
                 if names or waited >= IDENTIFY_SECONDS:
                     print(f"Best face match: {score:.2f}")
-                    record(frame, who)
+                    photo = record(frame, who)
+                    cv2.imshow("At the door", frame)  # stays until the next visitor
                     decided = True
                     if not busy.locked():
                         threading.Thread(target=take_message, daemon=True,
-                                         args=(who, speak, messages.join)).start()
+                                         args=(who, photo, speak, messages.join)).start()
             elif decided and not names and not reminded and not busy.locked() and waited >= ATTEND_SECONDS:
                 speak("Please attend the person standing at the door.")
                 reminded = True
